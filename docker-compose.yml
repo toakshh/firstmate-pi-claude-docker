@@ -1,0 +1,39 @@
+# docker-compose.yml — Firstmate + Pi + Claude Code + OmniRoute
+# Copy .env.example to .env and fill in your secrets, then: docker compose up -d
+
+services:
+  firstmate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: firstmate-pi-claude
+    restart: unless-stopped
+    ports:
+      - "20128:20128"
+    environment:
+      # REQUIRED - generate with: openssl rand -base64 48
+      - JWT_SECRET=${JWT_SECRET}
+      # REQUIRED - generate with: openssl rand -hex 32
+      - API_KEY_SECRET=${API_KEY_SECRET}
+      # REQUIRED - set a strong initial admin password
+      - INITIAL_PASSWORD=${INITIAL_PASSWORD}
+      # REQUIRED - generate with: openssl rand -hex 32
+      - STORAGE_ENCRYPTION_KEY=${STORAGE_ENCRYPTION_KEY}
+      # REQUIRED - your Anthropic-compatible token for OmniRoute
+      - ANTHROPIC_AUTH_TOKEN=${ANTHROPIC_AUTH_TOKEN}
+    volumes:
+      # Persistent data
+      - firstmate-omniroute:/home/app/.omniroute
+      - firstmate-pi:/home/app/.pi
+      - firstmate-claude:/home/app/.claude
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:20128/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  firstmate-omniroute:
+  firstmate-pi:
+  firstmate-claude:
