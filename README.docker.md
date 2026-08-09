@@ -9,7 +9,7 @@ A Docker image that bundles **Firstmate** (the fleet orchestrator) as the **sole
 
 ## Key Principle
 
-**Firstmate is the only way to access Pi and Claude Code.** Direct `docker exec` to Pi/Claude is blocked by design. All access goes through Firstmate's wrapper scripts.
+**`pi` and `claude` work directly — but are automatically managed by Firstmate.** The `pi` and `claude` commands in the container are interception wrappers. They run the real binary immediately when called from inside a Firstmate session, and otherwise route through Firstmate's runtime when Firstmate is available, falling back to a direct run (with a warning) only when Firstmate isn't set up yet. Nothing is blocked.
 
 ## Quick Start (New Machine)
 
@@ -84,25 +84,26 @@ openssl rand -hex 32
 │  │   Firstmate CLI     │  (fm-start, fm-pi, fm-claude,        │
 │  │   (orchestrator)    │   firstmate-spawn)                   │
 │  └──────────┬──────────┘                                       │
-│             │ spawns via docker exec                           │
+│             │ docker exec / managed container runtime          │
 │             ▼                                                  │
 │  ┌─────────────────────────────────────────────────────────┐  │
 │  │  Docker Container (Alpine + Node 24)                    │  │
 │  │                                                         │  │
 │  │  ┌─────────────┐    ┌──────────────┐    ┌───────────┐  │  │
 │  │  │   Pi CLI    │───▶│  OmniRoute   │◀───│  Claude   │  │  │
-│  │  │  (blocked   │    │  :20128      │    │  Code     │  │  │
-│  │  │   direct)   │    │              │    │(blocked)  │  │  │
-│  │  └─────────────┘    └──────┬───────┘    └───────────┘  │  │
-│  │                            │                             │  │
+│  │  │ (managed by │    │  :20128      │    │  Code     │  │  │
+│  │  │  Firstmate) │    │              │    │ (managed  │  │  │
+│  │  └─────────────┘    └──────┬───────┘    │  by FM)   │  │  │
+│  │                            │            └───────────┘  │  │
 │  │                   ┌────────▼────────┐                    │  │
 │  │                   │  SQLite + WAL   │  (persisted vol)   │  │
 │  │                   └─────────────────┘                    │  │
 │  │                                                         │  │
 │  │  ┌─────────────────────────────────────────────────┐   │  │
-│  │  │  Firstmate Config (.firstmate/)                 │   │  │
-│  │  │  - Wrappers: pi, claude → block direct access   │   │  │
-│  │  │  - firstmate-spawn → allows via Firstmate only  │   │  │
+│  │  │  Firstmate (.firstmate/ + /usr/local/bin)       │   │  │
+│  │  │  - pi / claude interception wrappers            │   │  │
+│  │  │  - fm-pi, fm-claude, firstmate-spawn helpers    │   │  │
+│  │  │  - omni model testers (post-setup)              │   │  │
 │  │  └─────────────────────────────────────────────────┘   │  │
 │  └─────────────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────────┘
@@ -111,7 +112,7 @@ openssl rand -hex 32
 - **Pi** uses the `omni` provider → routes through OmniRoute
 - **Claude Code** uses `ANTHROPIC_BASE_URL=http://localhost:20128` → routes through OmniRoute
 - **OmniRoute** exposes OpenAI-compatible API on `0.0.0.0:20128`
-- **Firstmate wrappers** block direct `pi` / `claude` calls — only `firstmate-spawn` works
+- **`pi` / `claude` interception wrappers** in `/usr/local/bin` — inside a Firstmate session they run the real binary directly; otherwise they route through Firstmate when available, and fall back to a direct run (with a warning) only when Firstmate isn't set up. Direct execution is never blocked.
 
 ## Volumes (Persistent Data)
 
@@ -132,25 +133,25 @@ openssl rand -hex 32
 | `STORAGE_ENCRYPTION_KEY` | Yes | OmniRoute storage encryption |
 | `ANTHROPIC_AUTH_TOKEN` | Yes | Your Anthropic-compatible token |
 
-## Firstmate Commands (The ONLY Way In)
+## Firstmate Commands
 
 ```bash
 # Start Firstmate session (loads config, backlog, supervision)
 fm-start
 
-# Use Pi through Firstmate
+# Use Pi through Firstmate (equivalent to running `pi` — the wrapper manages it)
 fm-pi                    # Interactive Pi session
 fm-pi --version          # One-off command
 firstmate-spawn pi --help
 
-# Use Claude Code through Firstmate
+# Use Claude Code through Firstmate (equivalent to running `claude`)
 fm-claude                # Interactive Claude session
 fm-claude --help         # One-off command
 firstmate-spawn claude --help
 
-# Direct docker exec is BLOCKED:
-# docker exec -it firstmate-pi-claude pi        # → ERROR: must use Firstmate
-# docker exec -it firstmate-pi-claude claude    # → ERROR: must use Firstmate
+# Plain `pi` / `claude` also work — they route through Firstmate automatically:
+# docker exec -it firstmate-pi-claude pi        # → intercepted + managed by Firstmate
+# docker exec -it firstmate-pi-claude claude    # → intercepted + managed by Firstmate
 ```
 
 ## Health Check
@@ -185,9 +186,10 @@ The `bootstrap.sh` script:
 3. Clones Firstmate repo to `~/firstmate`
 4. Clones Docker runtime repo to `~/firstmate-pi-claude-docker`
 5. Creates `~/.firstmate/` with config, data, state directories
-6. Creates Firstmate-only wrapper scripts in `~/.firstmate/bin/`
+6. Sets up interception (the `pi` / `claude` wrappers auto-route through Firstmate)
 7. Builds and starts Docker containers
 8. Waits for OmniRoute health check
+9. Runs the omni model testers after credentials are added
 
 After bootstrap, add to your shell rc (`.bashrc`, `.zshrc`):
 ```bash

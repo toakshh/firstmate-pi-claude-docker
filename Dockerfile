@@ -31,6 +31,7 @@ RUN apk add --no-cache \
     # Git for Firstmate operations
     git \
     openssh-client \
+    patch \
     && npm config set unsafe-perm true
 
 # Create non-root user
@@ -51,7 +52,8 @@ RUN npm install -g \
     quota-axi@0.1.17 \
     tasks-axi@0.2.4 \
     @playwright/mcp@latest \
-    @modelcontextprotocol/server-node@latest
+    @modelcontextprotocol/server-node@latest \
+    better-sqlite3@latest
 
 # Pre-warm Playwright browser
 RUN npx playwright install chromium 2>/dev/null || true
@@ -87,16 +89,36 @@ RUN echo "claude" > /home/app/.firstmate/config/crew-harness && \
     echo '# Captain preferences\n\n- Address the user as "Aksh" always, instead of "captain". Requested by Aksh on 2026-08-06; this overrides the default "captain" address in AGENTS.md for this home.' > /home/app/.firstmate/data/captain.md && \
     chown -R app:app /home/app/.firstmate
 
-# Firstmate wrapper scripts - enforce Firstmate-only access
-RUN cat > /home/app/.firstmate/bin/pi <<'EOF'\n#!/bin/bash\n# Pi wrapper — ONLY runs through Firstmate\nif [[ -z "${FIRSTMATE_SESSION:-}" && -z "${FM_HOME:-}" ]]; then\n    echo "Error: Pi must be invoked through Firstmate." >&2\n    echo "Run: fm-pi <args>  OR  firstmate-spawn pi <args>" >&2\n    exit 1\nfi\nif [[ -n "${FIRSTMATE_CONTAINER:-}" ]]; then\n    exec /usr/local/bin/pi "$@"\nfi\nexec firstmate-spawn pi "$@"\nEOF\nchmod +x /home/app/.firstmate/bin/pi
+# Preserve the real pi/claude binaries (npm symlinks) so interception wrappers can exec them
+RUN mv /usr/local/bin/pi /usr/local/bin/pi.real && \
+    mv /usr/local/bin/claude /usr/local/bin/claude.real
 
-RUN cat > /home/app/.firstmate/bin/claude <<'EOF'\n#!/bin/bash\n# Claude Code wrapper — ONLY runs through Firstmate\nif [[ -z "${FIRSTMATE_SESSION:-}" && -z "${FM_HOME:-}" ]]; then\n    echo "Error: Claude Code must be invoked through Firstmate." >&2\n    echo "Run: fm-claude <args>  OR  firstmate-spawn claude <args>" >&2\n    exit 1\nfi\nif [[ -n "${FIRSTMATE_CONTAINER:-}" ]]; then\n    exec /usr/local/bin/claude "$@"\nfi\nexec firstmate-spawn claude "$@"\nEOF\nchmod +x /home/app/.firstmate/bin/claude
+# Firstmate interception wrappers in PATH — auto-route pi/claude through Firstmate
+RUN cat > /usr/local/bin/pi <<'EOF'\n#!/bin/bash\n# Pi interception wrapper — routes through Firstmate automatically\n# If already in a Firstmate-managed session, runs directly. Otherwise, spawns via Firstmate.\nset -euo pipefail\n\n# Check if we're already managed by Firstmate\nif [[ -n "${FIRSTMATE_SESSION:-}" || -n "${FM_HOME:-}" ]]; then\n    # Already in Firstmate context - run Pi directly\n    exec /usr/local/bin/pi.real "$@"\nfi\n\n# Not in Firstmate - check if Firstmate runtime is available\nFIRSTMATE_DIR="${FIRSTMATE_DIR:-/home/app/firstmate}"\nFM_HOME="${FM_HOME:-/home/app/.firstmate}"\n\n# Try to find and run firstmate-spawn\nif [[ -x "$FM_HOME/bin/firstmate-spawn" ]]; then\n    exec "$FM_HOME/bin/firstmate-spawn" pi "$@"\nelif [[ -x "$FIRSTMATE_DIR/bin/fm-spawn.sh" ]]; then\n    exec "$FIRSTMATE_DIR/bin/fm-spawn.sh" pi "$@"\nelif [[ -x "/usr/local/bin/firstmate-spawn" ]]; then\n    exec /usr/local/bin/firstmate-spawn pi "$@"\nelse\n    # Fallback: run Pi directly but warn\n    echo "[firstmate] Warning: Firstmate not found, running Pi directly" >&2\n    exec /usr/local/bin/pi.real "$@"\nfi\nEOF\nchmod +x /usr/local/bin/pi
 
-RUN cat > /home/app/.firstmate/bin/firstmate-spawn <<'EOF'\n#!/bin/bash\n# firstmate-spawn — Spawn Pi or Claude Code via Firstmate'\''s Docker runtime\nset -euo pipefail\nTOOL="${1:-}"\nshift || true\nif [[ -z "$TOOL" ]]; then\n    echo "Usage: firstmate-spawn <pi|claude> [args...]" >&2\n    exit 1\nfi\ncase "$TOOL" in\n    pi)\n        exec /usr/local/bin/pi "$@" ;;\n    claude)\n        exec /usr/local/bin/claude "$@" ;;\n    *)\n        echo "Unknown tool: $TOOL. Use '\''pi'\'' or '\''claude'\''" >&2\n        exit 1\n        ;;\nesac\nEOF\nchmod +x /home/app/.firstmate/bin/firstmate-spawn
+RUN cat > /usr/local/bin/claude <<'EOF'\n#!/bin/bash\n# Claude Code interception wrapper — routes through Firstmate automatically\n# If already in a Firstmate-managed session, runs directly. Otherwise, spawns via Firstmate.\nset -euo pipefail\n\n# Check if we're already managed by Firstmate\nif [[ -n "${FIRSTMATE_SESSION:-}" || -n "${FM_HOME:-}" ]]; then\n    # Already in Firstmate context - run Claude directly\n    exec /usr/local/bin/claude.real "$@"\nfi\n\n# Not in Firstmate - check if Firstmate runtime is available\nFIRSTMATE_DIR="${FIRSTMATE_DIR:-/home/app/firstmate}"\nFM_HOME="${FM_HOME:-/home/app/.firstmate}"\n\n# Try to find and run firstmate-spawn\nif [[ -x "$FM_HOME/bin/firstmate-spawn" ]]; then\n    exec "$FM_HOME/bin/firstmate-spawn" claude "$@"\nelif [[ -x "$FIRSTMATE_DIR/bin/fm-spawn.sh" ]]; then\n    exec "$FIRSTMATE_DIR/bin/fm-spawn.sh" claude "$@"\nelif [[ -x "/usr/local/bin/firstmate-spawn" ]]; then\n    exec /usr/local/bin/firstmate-spawn claude "$@"\nelse\n    # Fallback: run Claude directly but warn\n    echo "[firstmate] Warning: Firstmate not found, running Claude Code directly" >&2\n    exec /usr/local/bin/claude.real "$@"\nfi\nEOF\nchmod +x /usr/local/bin/claude
 
+# Firstmate internal spawn helper — used by wrappers above
+RUN cat > /usr/local/bin/firstmate-spawn <<'EOF'\n#!/bin/bash\n# firstmate-spawn — Spawn Pi or Claude Code via Firstmate's runtime\nset -euo pipefail\nTOOL="${1:-}"\nshift || true\nif [[ -z "$TOOL" ]]; then\n    echo "Usage: firstmate-spawn <pi|claude> [args...]" >&2\n    exit 1\nfi\ncase "$TOOL" in\n    pi)\n        exec /usr/local/bin/pi.real "$@" ;;\n    claude)\n        exec /usr/local/bin/claude.real "$@" ;;\n    *)\n        echo "Unknown tool: $TOOL. Use 'pi' or 'claude'" >&2\n        exit 1\n        ;;\nesac\nEOF\nchmod +x /usr/local/bin/firstmate-spawn
+
+# Convenience aliases in Firstmate bin dir
 RUN cat > /home/app/.firstmate/bin/fm-pi <<'EOF'\n#!/bin/bash\nexec firstmate-spawn pi "$@"\nEOF\nchmod +x /home/app/.firstmate/bin/fm-pi
 
 RUN cat > /home/app/.firstmate/bin/fm-claude <<'EOF'\n#!/bin/bash\nexec firstmate-spawn claude "$@"\nEOF\nchmod +x /home/app/.firstmate/bin/fm-claude
+
+# Also create firstmate-spawn in Firstmate bin for completeness
+RUN cat > /home/app/.firstmate/bin/firstmate-spawn <<'EOF'\n#!/bin/bash\nexec /usr/local/bin/firstmate-spawn "$@"\nEOF\nchmod +x /home/app/.firstmate/bin/firstmate-spawn
+
+# ── Omni model testers (run after setup; see omni-model-tester-post-setup.mjs) ──
+COPY pi-omni-model-tester.mjs /usr/local/bin/pi-omni-model-tester.mjs
+COPY bin/claude-omni-model-tester.mjs /usr/local/bin/claude-omni-model-tester.mjs
+COPY omni-model-tester-post-setup.mjs /usr/local/bin/omni-model-tester-post-setup.mjs
+RUN chmod +x /usr/local/bin/pi-omni-model-tester.mjs \
+    /usr/local/bin/claude-omni-model-tester.mjs \
+    /usr/local/bin/omni-model-tester-post-setup.mjs
+
+# Convenience launcher for the combined post-setup model test
+RUN cat > /usr/local/bin/omni-model-test <<'EOF'\n#!/bin/sh\n# Runs the combined Pi + Claude omni model tester once OmniRoute is up\n# and credentials + model catalogs are loaded. Pass through all flags.\nexec node /usr/local/bin/omni-model-tester-post-setup.mjs "$@"\nEOF\nchmod +x /usr/local/bin/omni-model-test
 
 # Entrypoint script
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

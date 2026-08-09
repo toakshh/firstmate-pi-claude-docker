@@ -173,6 +173,25 @@ EOF
     log "Firstmate repository ready at $FIRSTMATE_DIR"
 }
 
+# Apply the captain's AGENTS.md customizations from the docker repo (runs after docker repo is cloned)
+apply_agents_customizations() {
+    local docker_repo_agents="$DOCKER_DIR/agents-customizations.diff"
+    if [[ -f "$docker_repo_agents" ]]; then
+        if grep -q "Do not over-think or over-analyze" "$FIRSTMATE_DIR/AGENTS.md" 2>/dev/null; then
+            log "AGENTS.md customizations already applied"
+        else
+            log "Applying captain's AGENTS.md customizations..."
+            if patch -p1 -d "$FIRSTMATE_DIR" --forward < "$docker_repo_agents" 2>/dev/null; then
+                log "AGENTS.md customizations applied"
+            else
+                warn "Could not apply AGENTS.md customizations (may already be applied or context changed)"
+            fi
+        fi
+    else
+        warn "No agents-customizations.diff found in docker repo — skipping AGENTS.md customization"
+    fi
+}
+
 # Setup Docker runtime (Pi + Claude Code + OmniRoute)
 setup_docker_runtime() {
     log "Setting up Docker runtime (Pi + Claude Code + OmniRoute)..."
@@ -214,53 +233,59 @@ setup_docker_runtime() {
     done
 }
 
-# Create Firstmate wrapper scripts that ONLY work through Firstmate
+# Create Firstmate interception wrappers — auto-route through Firstmate, never block
 create_firstmate_wrappers() {
-    log "Creating Firstmate-only wrapper scripts..."
+    log "Creating Firstmate interception wrappers..."
 
     mkdir -p "$FM_HOME/bin"
 
-    # Wrapper for Pi - only works via Firstmate
+    # Wrapper for Pi — routes through Firstmate, falls back to direct run
     cat > "$FM_HOME/bin/pi" <<'EOF'
 #!/bin/bash
-# Pi wrapper — ONLY runs through Firstmate
-# This ensures Firstmate is the sole gateway to Pi
+# Pi interception wrapper — routes through Firstmate automatically
+# Direct execution is never blocked: Firstmate manages it when available,
+# otherwise Pi still runs (with a warning).
 
-if [[ -z "${FIRSTMATE_SESSION:-}" && -z "${FM_HOME:-}" ]]; then
-    echo "Error: Pi must be invoked through Firstmate." >&2
-    echo "Run: fm-pi <args>  OR  firstmate-spawn pi <args>" >&2
-    exit 1
+set -euo pipefail
+
+# Already inside a Firstmate-managed session → run the real tool directly
+if [[ -n "${FIRSTMATE_SESSION:-}" ]]; then
+    exec /usr/local/bin/pi.real "$@"
 fi
 
-# If we're in a Firstmate-spawned container context, run directly
-if [[ -n "${FIRSTMATE_CONTAINER:-}" ]]; then
-    exec /usr/local/bin/pi "$@"
+# Route through Firstmate when the runtime is available
+if command -v firstmate-spawn >/dev/null 2>&1; then
+    exec firstmate-spawn pi "$@"
 fi
 
-# Otherwise, delegate to Firstmate spawn
-exec firstmate-spawn pi "$@"
+# Firstmate unavailable — run Pi directly so the user is never blocked
+echo "[firstmate] Warning: Firstmate not available, running Pi directly" >&2
+exec docker exec -it -e FIRSTMATE_SESSION=1 -e FIRSTMATE_CONTAINER=1 -e FM_HOME=/home/app firstmate-pi-claude pi.real "$@"
 EOF
     chmod +x "$FM_HOME/bin/pi"
 
-    # Wrapper for Claude Code - only works via Firstmate
+    # Wrapper for Claude Code — routes through Firstmate, falls back to direct run
     cat > "$FM_HOME/bin/claude" <<'EOF'
 #!/bin/bash
-# Claude Code wrapper — ONLY runs through Firstmate
-# This ensures Firstmate is the sole gateway to Claude Code
+# Claude Code interception wrapper — routes through Firstmate automatically
+# Direct execution is never blocked: Firstmate manages it when available,
+# otherwise Claude Code still runs (with a warning).
 
-if [[ -z "${FIRSTMATE_SESSION:-}" && -z "${FM_HOME:-}" ]]; then
-    echo "Error: Claude Code must be invoked through Firstmate." >&2
-    echo "Run: fm-claude <args>  OR  firstmate-spawn claude <args>" >&2
-    exit 1
+set -euo pipefail
+
+# Already inside a Firstmate-managed session → run the real tool directly
+if [[ -n "${FIRSTMATE_SESSION:-}" ]]; then
+    exec /usr/local/bin/claude.real "$@"
 fi
 
-# If we're in a Firstmate-spawned container context, run directly
-if [[ -n "${FIRSTMATE_CONTAINER:-}" ]]; then
-    exec /usr/local/bin/claude "$@"
+# Route through Firstmate when the runtime is available
+if command -v firstmate-spawn >/dev/null 2>&1; then
+    exec firstmate-spawn claude "$@"
 fi
 
-# Otherwise, delegate to Firstmate spawn
-exec firstmate-spawn claude "$@"
+# Firstmate unavailable — run Claude Code directly so the user is never blocked
+echo "[firstmate] Warning: Firstmate not available, running Claude Code directly" >&2
+exec docker exec -it -e FIRSTMATE_SESSION=1 -e FIRSTMATE_CONTAINER=1 -e FM_HOME=/home/app firstmate-pi-claude claude.real "$@"
 EOF
     chmod +x "$FM_HOME/bin/claude"
 
@@ -285,15 +310,13 @@ fi
 
 case "$TOOL" in
     pi)
-        log "Spawning Pi via Firstmate..."
         docker exec -it -e FIRSTMATE_SESSION=1 -e FIRSTMATE_CONTAINER=1 -e FM_HOME=/home/app "$CONTAINER_NAME" pi "$@"
         ;;
     claude)
-        log "Spawning Claude Code via Firstmate..."
         docker exec -it -e FIRSTMATE_SESSION=1 -e FIRSTMATE_CONTAINER=1 -e FM_HOME=/home/app "$CONTAINER_NAME" claude "$@"
         ;;
     *)
-        echo "Unknown tool: $TOML. Use 'pi' or 'claude'" >&2
+        echo "Unknown tool: $TOOL. Use 'pi' or 'claude'" >&2
         exit 1
         ;;
 esac
@@ -315,8 +338,9 @@ exec firstmate-spawn claude "$@"
 EOF
     chmod +x "$FM_HOME/bin/fm-claude"
 
-    log "Firstmate-only wrappers created in $FM_HOME/bin"
-    info "Add to PATH: export PATH=\"$FM_HOME/bin:\$PATH\""
+    log "Firstmate interception wrappers created in $FM_HOME/bin"
+    info "Add to PATH (put Firstmate FIRST so pi/claude route through it):"
+    info "export PATH=\"$FM_HOME/bin:\$PATH\""
 }
 
 # Create Firstmate session starter
@@ -364,6 +388,7 @@ main() {
         warn "Docker runtime setup incomplete — please edit .env and re-run"
     fi
 
+    apply_agents_customizations
     create_firstmate_wrappers
     create_session_starter
 
@@ -380,11 +405,12 @@ main() {
     info "   export DOCKER_DIR=\"$DOCKER_DIR\""
     info "   export PATH=\"\$FM_HOME/bin:\$FIRSTMATE_DIR/bin:\$PATH\""
     info "4. Start Firstmate: fm-start"
-    info "5. Use Pi: fm-pi"
-    info "   Use Claude Code: fm-claude"
+    info "5. Use Pi: fm-pi  (or just: pi)"
+    info "   Use Claude Code: fm-claude  (or just: claude)"
     info ""
-    info "Firstmate is now the SOLE gateway to Pi and Claude Code."
-    info "Direct docker exec will be blocked by the wrappers."
+    info "pi / claude now route through Firstmate automatically."
+    info "Direct execution is never blocked — Firstmate manages it when available,"
+    info "and pi/claude still run directly (with a warning) when it isn't."
 }
 
 main "$@"

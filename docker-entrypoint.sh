@@ -97,6 +97,10 @@ fi
 # Ensure correct ownership (in case volumes mounted as root)
 chown -R app:app /home/app/.omniroute /home/app/.pi /home/app/.claude /home/app/.firstmate 2>/dev/null || true
 
+log "Setup complete. After adding credentials + loading models, run the model tester:"
+log "    docker exec -it firstmate-pi-claude omni-model-test"
+log "    # or:  omni-model-test --dry-run   (preview only)"
+
 # If running as root, drop to app user; otherwise run as current user
 if [ "$(id -u)" = "0" ]; then
     log "Dropping to app user and starting OmniRoute..."
