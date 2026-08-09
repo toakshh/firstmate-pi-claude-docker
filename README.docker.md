@@ -1,6 +1,6 @@
 # Firstmate + Pi + Claude Code + OmniRoute — Docker Setup
 
-A Docker image that bundles **Firstmate** (the fleet orchestrator) as the **sole gateway** to:
+A Docker image that bundles **Firstmate** (the fleet orchestrator) as the **management layer** for:
 - **Pi Coding Agent** v0.84.1
 - **Claude Code CLI** v2.1.226
 - **OmniRoute** v3.8.49 (160+ providers, OpenAI-compatible API on port 20128)
