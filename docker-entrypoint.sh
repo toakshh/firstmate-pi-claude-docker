@@ -27,7 +27,7 @@ done
 log "All required secrets present"
 
 # Ensure data directories exist
-mkdir -p /home/app/.omniroute /home/app/.pi/agent /home/app/.claude
+mkdir -p /home/app/.omniroute /home/app/.pi/agent /home/app/.claude /home/app/.firstmate/{data,state,config,projects,bin}
 
 # Generate OmniRoute .env from environment
 log "Generating OmniRoute .env"
@@ -78,8 +78,24 @@ cat > /home/app/.claude/settings.json <<EOF
 }
 EOF
 
+# Initialize Firstmate config if not present
+if [ ! -f /home/app/.firstmate/config/crew-harness ]; then
+    log "Initializing Firstmate config..."
+    echo "claude" > /home/app/.firstmate/config/crew-harness
+    echo "tasks-axi" > /home/app/.firstmate/config/backlog-backend
+    echo "tmux" > /home/app/.firstmate/config/backend
+fi
+
+if [ ! -f /home/app/.firstmate/data/captain.md ]; then
+    cat > /home/app/.firstmate/data/captain.md <<'EOF'
+# Captain preferences
+
+- Address the user as "Aksh" always, instead of "captain". Requested by Aksh on 2026-08-06; this overrides the default "captain" address in AGENTS.md for this home.
+EOF
+fi
+
 # Ensure correct ownership (in case volumes mounted as root)
-chown -R app:app /home/app/.omniroute /home/app/.pi /home/app/.claude 2>/dev/null || true
+chown -R app:app /home/app/.omniroute /home/app/.pi /home/app/.claude /home/app/.firstmate 2>/dev/null || true
 
 # If running as root, drop to app user; otherwise run as current user
 if [ "$(id -u)" = "0" ]; then

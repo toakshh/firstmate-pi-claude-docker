@@ -1,16 +1,34 @@
 # Firstmate + Pi + Claude Code + OmniRoute — Docker Setup
 
-A lightweight Docker image (Alpine-based) that bundles:
+A Docker image that bundles **Firstmate** (the fleet orchestrator) as the **sole gateway** to:
 - **Pi Coding Agent** v0.84.1
 - **Claude Code CLI** v2.1.226
 - **OmniRoute** v3.8.49 (160+ providers, OpenAI-compatible API on port 20128)
 - All supporting tools: `chrome-devtools-axi`, `gh-axi`, `lavish-axi`, `quota-axi`, `tasks-axi`
+- MCP servers: Playwright, node_repl
 
-## Quick Start
+## Key Principle
+
+**Firstmate is the only way to access Pi and Claude Code.** Direct `docker exec` to Pi/Claude is blocked by design. All access goes through Firstmate's wrapper scripts.
+
+## Quick Start (New Machine)
 
 ```bash
-# 1. Clone / navigate to this directory
-cd /path/to/firstmate
+# One-command bootstrap (installs Docker, Node, Firstmate, builds image, starts runtime)
+curl -fsSL https://raw.githubusercontent.com/toakshh/firstmate-pi-claude-docker/main/bootstrap.sh | bash
+
+# OR clone and run locally
+git clone https://github.com/toakshh/firstmate-pi-claude-docker.git
+cd firstmate-pi-claude-docker
+./bootstrap.sh
+```
+
+## Manual Setup (If You Already Have Docker)
+
+```bash
+# 1. Clone the Docker runtime repo
+git clone https://github.com/toakshh/firstmate-pi-claude-docker.git
+cd firstmate-pi-claude-docker
 
 # 2. Copy env template and fill in ALL secrets
 cp .env.example .env
@@ -22,9 +40,22 @@ docker compose up -d --build
 # 4. Verify OmniRoute is healthy
 curl http://localhost:20128/health
 
-# 5. Use Pi / Claude Code inside the container
-docker exec -it firstmate-pi-claude pi --help
-docker exec -it firstmate-pi-claude claude --help
+# 5. Start Firstmate session (this sets up the environment)
+# First, clone Firstmate repo if not already:
+git clone https://github.com/kunchenguid/firstmate.git ~/firstmate
+
+# Then start a Firstmate session
+export FM_HOME=~/.firstmate
+export FIRSTMATE_DIR=~/firstmate
+export PATH="$FM_HOME/bin:$FIRSTMATE_DIR/bin:$PATH"
+~/firstmate/bin/fm-session-start.sh
+
+# 6. Use Pi / Claude Code THROUGH FIRSTMATE ONLY
+fm-pi --help          # Pi via Firstmate
+fm-claude --help      # Claude Code via Firstmate
+# OR
+firstmate-spawn pi --help
+firstmate-spawn claude --help
 ```
 
 ## Generating Secrets
@@ -47,23 +78,40 @@ openssl rand -hex 32
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│  Docker Container (Alpine + Node 24)                        │
-│                                                             │
-│  ┌─────────────┐    ┌──────────────┐    ┌───────────────┐  │
-│  │   Pi CLI    │───▶│  OmniRoute   │◀───│  Claude Code  │  │
-│  │  (port 0)   │    │  :20128      │    │  (env-based)  │  │
-│  └─────────────┘    └──────┬───────┘    └───────────────┘  │
-│                            │                                │
-│                   ┌────────▼────────┐                        │
-│                   │  SQLite + WAL   │  (persisted in volume) │
-│                   └─────────────────┘                        │
-└─────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────┐
+│  Host Machine                                                   │
+│  ┌─────────────────────┐                                       │
+│  │   Firstmate CLI     │  (fm-start, fm-pi, fm-claude,        │
+│  │   (orchestrator)    │   firstmate-spawn)                   │
+│  └──────────┬──────────┘                                       │
+│             │ spawns via docker exec                           │
+│             ▼                                                  │
+│  ┌─────────────────────────────────────────────────────────┐  │
+│  │  Docker Container (Alpine + Node 24)                    │  │
+│  │                                                         │  │
+│  │  ┌─────────────┐    ┌──────────────┐    ┌───────────┐  │  │
+│  │  │   Pi CLI    │───▶│  OmniRoute   │◀───│  Claude   │  │  │
+│  │  │  (blocked   │    │  :20128      │    │  Code     │  │  │
+│  │  │   direct)   │    │              │    │(blocked)  │  │  │
+│  │  └─────────────┘    └──────┬───────┘    └───────────┘  │  │
+│  │                            │                             │  │
+│  │                   ┌────────▼────────┐                    │  │
+│  │                   │  SQLite + WAL   │  (persisted vol)   │  │
+│  │                   └─────────────────┘                    │  │
+│  │                                                         │  │
+│  │  ┌─────────────────────────────────────────────────┐   │  │
+│  │  │  Firstmate Config (.firstmate/)                 │   │  │
+│  │  │  - Wrappers: pi, claude → block direct access   │   │  │
+│  │  │  - firstmate-spawn → allows via Firstmate only  │   │  │
+│  │  └─────────────────────────────────────────────────┘   │  │
+│  └─────────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────────┘
 ```
 
 - **Pi** uses the `omni` provider → routes through OmniRoute
 - **Claude Code** uses `ANTHROPIC_BASE_URL=http://localhost:20128` → routes through OmniRoute
 - **OmniRoute** exposes OpenAI-compatible API on `0.0.0.0:20128`
+- **Firstmate wrappers** block direct `pi` / `claude` calls — only `firstmate-spawn` works
 
 ## Volumes (Persistent Data)
 
@@ -72,6 +120,7 @@ openssl rand -hex 32
 | `firstmate-omniroute` | `/home/app/.omniroute` | OmniRoute SQLite DB, logs, config |
 | `firstmate-pi` | `/home/app/.pi` | Pi settings, models cache, denylists |
 | `firstmate-claude` | `/home/app/.claude` | Claude Code settings, history, cache |
+| `firstmate-firstmate` | `/home/app/.firstmate` | Firstmate config, wrappers, data |
 
 ## Environment Variables
 
@@ -83,18 +132,25 @@ openssl rand -hex 32
 | `STORAGE_ENCRYPTION_KEY` | Yes | OmniRoute storage encryption |
 | `ANTHROPIC_AUTH_TOKEN` | Yes | Your Anthropic-compatible token |
 
-## Using Pi / Claude Code from Host
+## Firstmate Commands (The ONLY Way In)
 
 ```bash
-# Run Pi interactively
-docker exec -it firstmate-pi-claude pi
+# Start Firstmate session (loads config, backlog, supervision)
+fm-start
 
-# Run Claude Code interactively
-docker exec -it firstmate-pi-claude claude
+# Use Pi through Firstmate
+fm-pi                    # Interactive Pi session
+fm-pi --version          # One-off command
+firstmate-spawn pi --help
 
-# Or run one-off commands
-docker exec firstmate-pi-claude pi --version
-docker exec firstmate-pi-claude claude --version
+# Use Claude Code through Firstmate
+fm-claude                # Interactive Claude session
+fm-claude --help         # One-off command
+firstmate-spawn claude --help
+
+# Direct docker exec is BLOCKED:
+# docker exec -it firstmate-pi-claude pi        # → ERROR: must use Firstmate
+# docker exec -it firstmate-pi-claude claude    # → ERROR: must use Firstmate
 ```
 
 ## Health Check
@@ -119,4 +175,26 @@ docker compose down -v
 
 ## Image Size
 
-~200-300MB compressed (Alpine + Node 24 + all global packages)
+~400-500MB compressed (Alpine + Node 24 + Chromium + all global packages + Firstmate config)
+
+## Bootstrap Script Details
+
+The `bootstrap.sh` script:
+1. Detects OS (Ubuntu/Debian, Fedora/RHEL, Arch, macOS)
+2. Installs Docker, Docker Compose, Node.js 24 (via fnm), GitHub CLI
+3. Clones Firstmate repo to `~/firstmate`
+4. Clones Docker runtime repo to `~/firstmate-pi-claude-docker`
+5. Creates `~/.firstmate/` with config, data, state directories
+6. Creates Firstmate-only wrapper scripts in `~/.firstmate/bin/`
+7. Builds and starts Docker containers
+8. Waits for OmniRoute health check
+
+After bootstrap, add to your shell rc (`.bashrc`, `.zshrc`):
+```bash
+export FM_HOME="$HOME/.firstmate"
+export FIRSTMATE_DIR="$HOME/firstmate"
+export DOCKER_DIR="$HOME/firstmate-pi-claude-docker"
+export PATH="$FM_HOME/bin:$FIRSTMATE_DIR/bin:$PATH"
+```
+
+Then: `fm-start` to begin.

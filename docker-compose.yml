@@ -26,6 +26,7 @@ services:
       - firstmate-omniroute:/home/app/.omniroute
       - firstmate-pi:/home/app/.pi
       - firstmate-claude:/home/app/.claude
+      - firstmate-firstmate:/home/app/.firstmate
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:20128/health"]
       interval: 30s
@@ -37,3 +38,4 @@ volumes:
   firstmate-omniroute:
   firstmate-pi:
   firstmate-claude:
+  firstmate-firstmate:

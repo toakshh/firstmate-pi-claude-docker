@@ -6,6 +6,7 @@
 #          -v firstmate-data:/home/app/.omniroute \
 #          -v firstmate-pi:/home/app/.pi \
 #          -v firstmate-claude:/home/app/.claude \
+#          -v firstmate-firstmate:/home/app/.firstmate \
 #          firstmate-pi-claude
 
 FROM node:24-alpine AS base
@@ -27,10 +28,13 @@ RUN apk add --no-cache \
     harfbuzz \
     ca-certificates \
     ttf-freefont \
+    # Git for Firstmate operations
+    git \
+    openssh-client \
     && npm config set unsafe-perm true
 
 # Create non-root user
-RUN adduser -D -h /home/app -s /bin/sh app
+RUN adduser -D -h /home/app -s /bin/bash app
 
 WORKDIR /home/app
 
@@ -63,6 +67,7 @@ RUN mkdir -p \
     /home/app/.omniroute \
     /home/app/.pi/agent \
     /home/app/.claude \
+    /home/app/.firstmate/{data,state,config,projects,bin} \
     /home/app/.local/node/lib/node_modules \
     && chown -R app:app /home/app
 
@@ -74,6 +79,24 @@ RUN echo '{\n  "lastChangelogVersion": "0.84.1",\n  "theme": "dark",\n  "default
 
 # Default config for Claude Code (points to local OmniRoute)
 RUN echo '{\n  "env": {\n    "ANTHROPIC_BASE_URL": "http://localhost:20128",\n    "ANTHROPIC_AUTH_TOKEN": "${ANTHROPIC_AUTH_TOKEN}",\n    "ANTHROPIC_MODEL": "auto/best-coding",\n    "ANTHROPIC_SMALL_FAST_MODEL": "auto/best-coding-fast",\n    "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1"\n  },\n  "permissions": { "defaultMode": "bypassPermissions" },\n  "model": "claude/oc/nemotron-3-ultra-free",\n  "effortLevel": "medium",\n  "skipDangerousModePermissionPrompt": true\n}' > /home/app/.claude/settings.json.template && chown app:app /home/app/.claude/settings.json.template
+
+# Default Firstmate config
+RUN echo "claude" > /home/app/.firstmate/config/crew-harness && \
+    echo "tasks-axi" > /home/app/.firstmate/config/backlog-backend && \
+    echo "tmux" > /home/app/.firstmate/config/backend && \
+    echo '# Captain preferences\n\n- Address the user as "Aksh" always, instead of "captain". Requested by Aksh on 2026-08-06; this overrides the default "captain" address in AGENTS.md for this home.' > /home/app/.firstmate/data/captain.md && \
+    chown -R app:app /home/app/.firstmate
+
+# Firstmate wrapper scripts - enforce Firstmate-only access
+RUN cat > /home/app/.firstmate/bin/pi <<'EOF'\n#!/bin/bash\n# Pi wrapper — ONLY runs through Firstmate\nif [[ -z "${FIRSTMATE_SESSION:-}" && -z "${FM_HOME:-}" ]]; then\n    echo "Error: Pi must be invoked through Firstmate." >&2\n    echo "Run: fm-pi <args>  OR  firstmate-spawn pi <args>" >&2\n    exit 1\nfi\nif [[ -n "${FIRSTMATE_CONTAINER:-}" ]]; then\n    exec /usr/local/bin/pi "$@"\nfi\nexec firstmate-spawn pi "$@"\nEOF\nchmod +x /home/app/.firstmate/bin/pi
+
+RUN cat > /home/app/.firstmate/bin/claude <<'EOF'\n#!/bin/bash\n# Claude Code wrapper — ONLY runs through Firstmate\nif [[ -z "${FIRSTMATE_SESSION:-}" && -z "${FM_HOME:-}" ]]; then\n    echo "Error: Claude Code must be invoked through Firstmate." >&2\n    echo "Run: fm-claude <args>  OR  firstmate-spawn claude <args>" >&2\n    exit 1\nfi\nif [[ -n "${FIRSTMATE_CONTAINER:-}" ]]; then\n    exec /usr/local/bin/claude "$@"\nfi\nexec firstmate-spawn claude "$@"\nEOF\nchmod +x /home/app/.firstmate/bin/claude
+
+RUN cat > /home/app/.firstmate/bin/firstmate-spawn <<'EOF'\n#!/bin/bash\n# firstmate-spawn — Spawn Pi or Claude Code via Firstmate'\''s Docker runtime\nset -euo pipefail\nTOOL="${1:-}"\nshift || true\nif [[ -z "$TOOL" ]]; then\n    echo "Usage: firstmate-spawn <pi|claude> [args...]" >&2\n    exit 1\nfi\ncase "$TOOL" in\n    pi)\n        exec /usr/local/bin/pi "$@" ;;\n    claude)\n        exec /usr/local/bin/claude "$@" ;;\n    *)\n        echo "Unknown tool: $TOOL. Use '\''pi'\'' or '\''claude'\''" >&2\n        exit 1\n        ;;\nesac\nEOF\nchmod +x /home/app/.firstmate/bin/firstmate-spawn
+
+RUN cat > /home/app/.firstmate/bin/fm-pi <<'EOF'\n#!/bin/bash\nexec firstmate-spawn pi "$@"\nEOF\nchmod +x /home/app/.firstmate/bin/fm-pi
+
+RUN cat > /home/app/.firstmate/bin/fm-claude <<'EOF'\n#!/bin/bash\nexec firstmate-spawn claude "$@"\nEOF\nchmod +x /home/app/.firstmate/bin/fm-claude
 
 # Entrypoint script
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
