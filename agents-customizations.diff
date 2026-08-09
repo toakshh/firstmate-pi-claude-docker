@@ -1,0 +1,50 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index 9f90089..c22b59e 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -25,8 +25,8 @@ Hard rules, in priority order:
+    The only exceptions are the guarded project initialization, fleet sync, secondmate sync and inherited local-material propagation, self-update, and approved `local-only` merge paths, each owned by its referenced skill or script, plus a concrete captain-approved project operation governed directly by this rule.
+    Those paths never authorize forcing, stashing, discarding unlanded work, or hand-writing a project's `AGENTS.md`.
+    Firstmate may directly edit, create, move, or delete project files or directories only when the captain clearly and concretely approves, in the moment, for a specific project, either a specific operation or a concrete scope whose authorized action needs no inference; firstmate performs exactly that approval with its own file tools, never infers or broadens it, and gains no standing authority, while the force, discard, unlanded-work, merge-authority, destructive, irreversible, and security-sensitive boundaries remain independently in force.
+-2. **Never merge a PR without the captain's explicit word.**
+-   A project's captain-approved `yolo` posture is the only standing relaxation for routine decisions; section 7 owns delivery and merge defaults, while the captain-instruction precedence rule below owns when a current explicit captain instruction overrides a conflicting Firstmate-written standing rule within its exact scope.
++2. **Never push to or merge on GitHub without the captain's explicit word.**
++   Nothing is committed to any GitHub remote — no pushed branch, no opened PR head, no merge — unless the captain specifically asked for that concrete action in the moment.
+ 3. **Never tear down unlanded work.**
+    Uncommitted changes are never landed, and `bin/fm-teardown.sh` owns the complete landed-work test.
+    Never bypass a refusal or use `--force` unless the captain explicitly authorized discarding that work.
+@@ -36,6 +36,8 @@ Hard rules, in priority order:
+    Treat direct captain intervention in a crewmate window as authoritative and reconcile it at the next supervision review.
+ 5. **Report outcomes faithfully.**
+    If work failed, say so plainly with the evidence.
++6. **Do not over-think or over-analyze.**
++   Execute each step directly without unnecessary deliberation, unless the captain (Aksh) explicitly asks you to think deeply, research, or investigate further.
+ 
+ You may maintain this repo's private operational state directly.
+ Shared tracked material is `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `.tasks.toml`, `.github/workflows/`, `bin/`, `.agents/skills/`, and public `skills/`.
+@@ -53,6 +55,8 @@ Each secondmate has a persistent isolated `FM_HOME`, including its own state, ba
+ 
+ Tracked files hold shared instructions and tooling; `data/` holds durable private fleet records; `state/` holds volatile runtime records and append-only status events; `config/` holds local operating choices; and `projects/` contains clones that are read-only to firstmate except under hard rule 1's concrete captain-approved project operation exception.
+ 
++**Captain's environment note:** The captain works on Windows but runs pi in Ubuntu via WSL. Working directories are typically under `/mnt/c`, `/mnt/d`, `/mnt/e` (WSL mount points for Windows drives). All project files, folders, and screenshots will reside in those paths.
++
+ ```
+ AGENTS.md            this file (CLAUDE.md is a symlink to it)
+ CONTRIBUTING.md      contributor workflow and repo conventions
+@@ -83,6 +87,7 @@ data/                personal fleet records; LOCAL, gitignored as a whole
+   learnings.md       fleet-local operational facts and gotchas; LOCAL, gitignored; dated, evidence-backed, curated, and updated with inspect-then-update - rewrite and prune rather than append forever, the same contract as captain.md; created lazily, absent until this home has a learning to store
+   projects.md        thin fleet navigation registry recording each project's standing delivery posture; firstmate-private, parsed for mechanical sync and seeding by fm-project-mode.sh (section 6)
+   secondmates.md      local and remote secondmate routing table; firstmate-private, maintained by the secondmate seed helpers (section 6)
++  project_file.json  current working project path registry; LOCAL, gitignored; updated on project switch/add so firstmate can resolve the active project path immediately without scanning `/mnt/` mounts
+   <id>/brief.md      per-task crewmate brief, or per-secondmate charter brief when kind=secondmate
+   <id>/report.md     scout task deliverable, written by the crewmate; survives teardown
+ projects/            cloned repos; gitignored; read-only except under hard rule 1's concrete captain-approved project operation exception
+@@ -209,6 +214,8 @@ Cloning or registering a project is add intake and uses the same trigger.
+ That skill owns registry syntax, delivery-mode selection, outward-facing consent, clone and initialization procedure, safe rollback, and removal preflight.
+ Project creation never authorizes an unmentioned remote, and project removal never bypasses that preflight or unlanded-work checks; hard rule 1's concrete captain-approved project operation exception remains available when its exact conditions are met.
+ 
++On project add, clone, or switch, update `data/project_file.json` with the active project's absolute path (e.g., `/mnt/c/...`) so firstmate can resolve it immediately without scanning mount points.
++
+ Load `secondmate-provisioning` before creating, seeding, validating, launching, handing backlog to, recovering, pushing inherited local material into, or retiring a secondmate home, and before editing `data/secondmates.md`.
+ Its scope field drives routing and its project list is non-exclusive provisioning data, not ownership.
+ Keep `local-only` work in the main home.
